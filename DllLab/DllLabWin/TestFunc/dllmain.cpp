@@ -12,6 +12,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
     case DLL_PROCESS_ATTACH:
         /* не посылать DLL_THREAD_ATTACH/DLL_THREAD_DETACH — экономим вызовы */
         DisableThreadLibraryCalls(hModule);
+        SetConsoleOutputCP(CP_UTF8);
         attachCount++;
         printf("[DllMain] библиотека загружена (загрузок за сеанс: %d)\n", attachCount);
         break;
