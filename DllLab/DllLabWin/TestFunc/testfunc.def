@@ -1,0 +1,6 @@
+LIBRARY "TestFunc"
+
+; Функция экспортируется только по ординалу 100, без имени (NONAME).
+; Остальные функции экспортируются через __declspec(dllexport) в testfunc.h.
+EXPORTS
+    Goodbye @100 NONAME
