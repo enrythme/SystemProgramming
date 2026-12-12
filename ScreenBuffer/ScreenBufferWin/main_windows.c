@@ -50,7 +50,7 @@ static void clearConsole(HANDLE hOut)
     DWORD written;
     COORD origin = makePosition(0, 0);
 
-    if (!GetConsoleScreenBufferInfo(hOut, &info)) return;
+    GetConsoleScreenBufferInfo(hOut, &info);
     FillConsoleOutputCharacterA(hOut, ' ',
                                 (DWORD)info.dwSize.X * (DWORD)info.dwSize.Y,
                                 origin, &written);
@@ -64,7 +64,7 @@ static void clearConsole(HANDLE hOut)
 static void showPalette(HANDLE hOut)
 {
     WORD expected[16];
-    WORD actual[16] = { 0 };
+    WORD actual[16];
     DWORD written = 0;
     DWORD loaded = 0;
     int i;
@@ -90,7 +90,6 @@ static void showPalette(HANDLE hOut)
     /* ReadConsoleOutputAttribute: клетки буфера -> массив атрибутов */
     ReadConsoleOutputAttribute(hOut, actual, 16, makePosition(2, 4), &loaded);
 
-    SetConsoleCursorPosition(hOut, makePosition(0, 6));
     printf("записано клеток: %lu, прочитано клеток: %lu\n",
            (unsigned long)written, (unsigned long)loaded);
     printf("записали атрибуты:");
@@ -103,7 +102,7 @@ static void showPalette(HANDLE hOut)
     }
     printf("\n");
 
-    match = (written == 16 && loaded == 16);
+    match = (written == loaded);
     for (i = 0; i < 16 && match; i++) {
         match = expected[i] == actual[i];
     }
@@ -124,7 +123,7 @@ static FILE *openExample(const char *path, int create_sample)
     if (f != NULL || !create_sample) {
         return f;
     }
-    f = fopen(path, "wx");
+    f = fopen(path, "w");
     if (f == NULL) {
         return NULL;
     }
@@ -147,7 +146,6 @@ static void drawLine(CHAR_INFO *cells, int width, int y,
                              const wchar_t *text, WORD attrs)
 {
     int x = 2;
-    if (!attrs) attrs = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE;
     while (*text != L'\0' && x < width - 1) {
         cells[y * width + x].Char.UnicodeChar = *text++;
         cells[y * width + x].Attributes = attrs;
@@ -165,6 +163,10 @@ static void showDocument(HANDLE hOut)
     FILE *f;
     int width, height, y;
 
+    GetConsoleScreenBufferInfo(hOut, &info);
+    size = info.dwSize;
+    width = size.X;
+    height = size.Y;
 
     /* CreateConsoleScreenBuffer: создаем новый буфер экрана */
     hNew = CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE,
@@ -174,13 +176,7 @@ static void showDocument(HANDLE hOut)
         fprintf(stderr, "cannot create screen buffer\n");
         return;
     }
-    if (!GetConsoleScreenBufferInfo(hNew, &info)) {
-        CloseHandle(hNew);
-        return;
-    }
-    width = info.dwSize.X;
-    height = info.srWindow.Bottom - info.srWindow.Top + 1;
-    size = makePosition((SHORT)width, (SHORT)height);
+    SetConsoleScreenBufferSize(hNew, size);
 
     cells = (CHAR_INFO *)calloc((size_t)width * (size_t)height,
                                 sizeof(CHAR_INFO));
@@ -214,7 +210,7 @@ static void showDocument(HANDLE hOut)
             NULL
         };
         int i;
-        for (i = 0; sample[i] != NULL && i + 2 < height; i++) {
+        for (i = 0; sample[i] != NULL; i++) {
             drawLine(cells, width, 2 + i, sample[i], 0);
         }
     }
@@ -225,12 +221,7 @@ static void showDocument(HANDLE hOut)
         COORD buf_coord = makePosition(0, 0);
         SMALL_RECT region = makeRegion(0, 0, (SHORT)(width - 1),
                                    (SHORT)(height - 1));
-        if (!WriteConsoleOutputW(hNew, cells, buf_size, buf_coord, &region)) {
-            fprintf(stderr, "WriteConsoleOutputW: %lu\n", GetLastError());
-            free(cells);
-            CloseHandle(hNew);
-            return;
-        }
+        WriteConsoleOutputW(hNew, cells, buf_size, buf_coord, &region);
     }
 
     /* SetConsoleActiveScreenBuffer: новый буфер становится видимым */
@@ -262,25 +253,13 @@ static int printFile(const char *path, int quiet,
     DWORD n;
     int status = 0;
 
-    for (;;) {
-        if (!ReadFile(in, buf, sizeof(buf), &n, NULL)) {
+    while (ReadFile(in, buf, sizeof(buf), &n, NULL) && n > 0) {
+        DWORD w;
+        if (!WriteFile(out, buf, n, &w, NULL)) {
             status = 1;
             break;
         }
-        if (!n) break;
-        DWORD total = 0;
-        while (total < n) {
-            DWORD sent = 0;
-            if (!WriteFile(out, buf + total, n - total, &sent, NULL) || !sent) {
-                status = 1;
-                break;
-            }
-            total += sent;
-        }
-        if (status) break;
     }
-    if (status && !quiet)
-        fprintf(stderr, "%s: I/O error '%s'\n", progname, path);
     CloseHandle(in);
     return status;
 }
@@ -315,8 +294,7 @@ static void compareModes(void)
 {
     const char *sample_name = "mytype_sample.txt";
     HANDLE f = CreateFileA(sample_name, GENERIC_WRITE, 0, NULL,
-                           CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return;
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f != INVALID_HANDLE_VALUE) {
         const char *text = "Это образец для задания 3.\r\n"
                            "Программа копирует файлы на стандартное\r\n"

@@ -45,8 +45,7 @@ static void printLocked(const char *fmt, ...)
 {
     va_list args;
     if (consoleMutex != NULL) {
-        DWORD wait = WaitForSingleObject(consoleMutex, 10000);
-        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return;
+        WaitForSingleObject(consoleMutex, INFINITE);
     }
     va_start(args, fmt);
     vprintf(fmt, args);
@@ -91,10 +90,8 @@ int main(int argc, char *argv[])
                 "автоматически.\n");
         return 1;
     }
-    char *end;
-    unsigned long long parsed = strtoull(argv[1], &end, 0);
-    replyAddress = (uintptr_t)parsed;
-    if (argv[1][0] == '-' || *end || !replyAddress || parsed > UINTPTR_MAX) {
+    replyAddress = (uintptr_t)strtoull(argv[1], NULL, 0);
+    if (replyAddress == 0) {
         fprintf(stderr, "[child] некорректный адрес: %s\n", argv[1]);
         return 1;
     }
@@ -109,7 +106,6 @@ int main(int argc, char *argv[])
         replyOffset = (SIZE_T)pageSize;
     }
     mappingSize = 2 * replyOffset;
-    if (replyAddress <= replyOffset || replyAddress % replyOffset != 0) return 1;
 
     /* 2. общая страница по адресу из командной строки */
     mapping = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, SHM_NAME);
@@ -142,19 +138,18 @@ int main(int argc, char *argv[])
     replyReady = OpenEventA(EVENT_MODIFY_STATE, FALSE, EV_REPLY_READY);
     replyRead = OpenEventA(SYNCHRONIZE, FALSE, EV_REPLY_READ);
     if (childReady == NULL || requestReady == NULL ||
-        replyReady == NULL || replyRead == NULL) {
+        replyReady == NULL) {
         fprintf(stderr, "[child] OpenEvent: %lu\n",
                 (unsigned long)GetLastError());
         return 1;
     }
 
     /* 4. родитель может начинать обмен */
-    if (!SetEvent(childReady)) return 1;
+    SetEvent(childReady);
 
     /* 5. ждем сообщение и читаем память */
     printLocked("[child] WaitForSingleObject (msg_ready)...\n");
-    if (WaitForSingleObject(requestReady, 10000) != WAIT_OBJECT_0) return 1;
-    if (!memchr(request, 0, pageSize)) return 1;
+    WaitForSingleObject(requestReady, INFINITE);
     printLocked("[child] прочитано из памяти другого процесса: \"%s\"\n",
          request);
 
@@ -162,14 +157,14 @@ int main(int argc, char *argv[])
     snprintf(reply, pageSize, "Ответ из дочернего процесса %lu!",
              (unsigned long)GetCurrentProcessId());
     printLocked("[child] записан ответ: \"%s\"\n"
-         "[child] SetEvent (replyReady)\n", reply);
-    if (!SetEvent(replyReady)) return 1;
+         "[child] SetEvent (reply_ready)\n", reply);
+    SetEvent(replyReady);
 
     /* 6. ждем подтверждение, что родитель прочитал ответ, и только потом
      *    освобождаем память: если завершиться раньше, ReadProcessMemory
      *    родителя получит ERROR_PARTIAL_COPY (код 299) */
     if (replyRead != NULL) {
-        if (WaitForSingleObject(replyRead, 10000) != WAIT_OBJECT_0) return 1;
+        WaitForSingleObject(replyRead, INFINITE);
     }
 
     /* 7. освобождение ресурсов */

@@ -11,19 +11,17 @@ typedef void               (*StringFunction)(char*);
 typedef int                (*CounterFunction)();
 
 /* Путь к TestFunc.dll рядом с собственным exe-файлом */
-static bool buildLibraryPath(char* out, size_t size, const char* name)
+static void buildLibraryPath(char* out, size_t size, const char* name)
 {
-    DWORD length = GetModuleFileNameA(NULL, out, (DWORD)size);
-    if (!length || length >= size) return false;
+    GetModuleFileNameA(NULL, out, (DWORD)size);
     char* slash = strrchr(out, '\\');
     if (!slash)
         slash = strrchr(out, '/');
     if (slash)
         slash[1] = '\0';
     else
-        return false;
-    if (strlen(out) + strlen(name) >= size) return false;
-    return strcat_s(out, size, name) == 0;
+        out[0] = '\0';
+    strncat(out, name, size - strlen(out) - 1);
 }
 
 int main()
@@ -31,8 +29,8 @@ int main()
     SetConsoleOutputCP(CP_UTF8);
 
     char lib[MAX_PATH], missing[MAX_PATH];
-    if (!buildLibraryPath(lib, sizeof(lib), "TestFunc.dll") ||
-        !buildLibraryPath(missing, sizeof(missing), "Missing.dll")) return 1;
+    buildLibraryPath(lib, sizeof(lib), "TestFunc.dll");
+    buildLibraryPath(missing, sizeof(missing), "Missing.dll");
 
     printf("=== Явная (run-time) загрузка DLL ===\n");
 
@@ -96,10 +94,6 @@ int main()
     printf("\n--- Тест 5: повторная LoadLibrary ---\n");
     CounterFunction readAttachCount = (CounterFunction)GetProcAddress(h, "GetLoadCount");
     HMODULE h2 = LoadLibraryA(lib);   /* DllMain повторно НЕ вызывается — только +1 к счётчику ссылок */
-    if (!h2) {
-        FreeLibrary(h);
-        return 1;
-    }
     printf("h == h2: %s (модуль один и тот же)\n", h == h2 ? "да" : "нет");
     if (readAttachCount)
         printf("GetLoadCount() = %d\n", readAttachCount());
@@ -120,7 +114,6 @@ int main()
 
     /* --- Тест 7: ошибка — нет функции в библиотеке --- */
     printf("\n--- Тест 7: нет функции в библиотеке ---\n");
-    if (hb) FreeLibrary(hb);
     hb = LoadLibraryA(lib);
     if (hb)
     {

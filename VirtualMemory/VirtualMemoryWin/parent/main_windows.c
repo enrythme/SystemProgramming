@@ -62,8 +62,7 @@ static void printLocked(const char *fmt, ...)
 {
     va_list args;
     if (consoleMutex != NULL) {
-        DWORD wait = WaitForSingleObject(consoleMutex, 10000);
-        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return;
+        WaitForSingleObject(consoleMutex, INFINITE);
     }
     va_start(args, fmt);
     vprintf(fmt, args);
@@ -74,12 +73,8 @@ static void printLocked(const char *fmt, ...)
 }
 
 /* кандидаты на общий виртуальный адрес (все 64 КБ-выровнены) */
-static const uintptr_t baseAddresses[] = {
-#ifdef _WIN64
+static const unsigned long long baseAddresses[] = {
     0x300000000ULL, 0x400000000ULL, 0x500000000ULL
-#else
-    0x30000000U, 0x40000000U, 0x50000000U
-#endif
 };
 
 int main(int argc, char *argv[])
@@ -118,10 +113,9 @@ int main(int argc, char *argv[])
 
     GetSystemInfo(&systemInfo);
     pageSize = systemInfo.dwPageSize;
-    if (pageSize > sizeof(buffer)) return 1;
     /* MapViewOfFileEx требует выравнивания по гранулярности аллокации
-     * (64 КБ), поэтому страница ответа лежит не через pageSize, а через
-     * replyOffset — адрес отображения остается 64-КБ выровненным */
+     * (64 КБ), поэтому страница ответа лежит не через page_size, а через
+     * stride — адрес отображения остается 64-КБ выровненным */
     replyOffset = (SIZE_T)systemInfo.dwAllocationGranularity;
     if (replyOffset < (SIZE_T)pageSize) {
         replyOffset = (SIZE_T)pageSize;
@@ -131,7 +125,7 @@ int main(int argc, char *argv[])
     /* 1. объект разделяемой памяти (аналог shm_open/macOS) */
     mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
                                  0, (DWORD)mappingSize, SHM_NAME);
-    if (mapping == NULL || GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (mapping == NULL) {
         fprintf(stderr, "[parent] CreateFileMapping: %lu\n",
                 (unsigned long)GetLastError());
         return 1;
@@ -177,11 +171,9 @@ int main(int argc, char *argv[])
 
     /* 4. исполняемый файл child: рядом с собственным, либо argv[1] */
     if (argc > 1) {
-        if (strlen(argv[1]) >= sizeof(childPath)) return 1;
         snprintf(childPath, sizeof(childPath), "%s", argv[1]);
     } else {
-        DWORD length = GetModuleFileNameA(NULL, childPath, MAX_PATH);
-        if (!length || length >= MAX_PATH) return 1;
+        GetModuleFileNameA(NULL, childPath, MAX_PATH);
         slash = strrchr(childPath, '\\');
         if (slash == NULL) {
             slash = strrchr(childPath, '/');
@@ -191,7 +183,6 @@ int main(int argc, char *argv[])
                             "передайте его первым аргументом\n");
             return 1;
         }
-        if ((size_t)(slash + 1 - childPath) + sizeof("child.exe") > sizeof(childPath)) return 1;
         strcpy(slash + 1, "child.exe");
     }
     if (GetFileAttributesA(childPath) == INVALID_FILE_ATTRIBUTES) {
@@ -220,7 +211,7 @@ int main(int argc, char *argv[])
     /* 6. ждем, пока дочерний процесс отобразит память (или завершится) */
     waitHandles[0] = childReady;
     waitHandles[1] = processInfo.hProcess;
-    waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, 10000);
+    waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
     if (waitResult != WAIT_OBJECT_0) {
         fprintf(stderr, "[parent] дочерний процесс завершился до "
                         "начала обмена\n");
@@ -240,13 +231,13 @@ int main(int argc, char *argv[])
     }
     printLocked("[parent] записано в память другого процесса: \"%s\"\n"
          "[parent] SetEvent (msg_ready)\n", request);
-    if (written != strlen(message) + 1 || !SetEvent(requestReady)) return 1;
+    SetEvent(requestReady);
 
     /* 8. ждем события ответа (WaitForMultipleObjects) и читаем память
      *    (ReadProcessMemory) */
-    printLocked("[parent] WaitForSingleObject (replyReady)...\n");
+    printLocked("[parent] WaitForSingleObject (reply_ready)...\n");
     waitHandles[0] = replyReady;
-    waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, 10000);
+    waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
     if (waitResult != WAIT_OBJECT_0) {
         fprintf(stderr, "[parent] дочерний процесс завершился без ответа\n");
         return 1;
@@ -255,14 +246,9 @@ int main(int argc, char *argv[])
     if (!ReadProcessMemory(processInfo.hProcess, reply, buffer,
                            pageSize, &bytesRead)) {
         /* отпускаем child, иначе он повиснет в ожидании "ответ прочитан" */
-        DWORD error = GetLastError();
         SetEvent(replyRead);
         fprintf(stderr, "[parent] ReadProcessMemory: %lu\n",
-                (unsigned long)error);
-        return 1;
-    }
-    if (bytesRead != pageSize || !memchr(buffer, 0, bytesRead)) {
-        SetEvent(replyRead);
+                (unsigned long)GetLastError());
         return 1;
     }
     printLocked("[parent] прочитано из памяти другого процесса: \"%s\"\n",
@@ -271,8 +257,8 @@ int main(int argc, char *argv[])
     SetEvent(replyRead);
 
     /* 9. завершение дочернего процесса и освобождение ресурсов */
-    if (WaitForSingleObject(processInfo.hProcess, 10000) != WAIT_OBJECT_0 ||
-        !GetExitCodeProcess(processInfo.hProcess, &exitCode)) return 1;
+    WaitForSingleObject(processInfo.hProcess, INFINITE);
+    GetExitCodeProcess(processInfo.hProcess, &exitCode);
     printLocked("[parent] дочерний процесс завершился (код %lu)\n",
          (unsigned long)exitCode);
 
@@ -288,5 +274,5 @@ int main(int argc, char *argv[])
     if (consoleMutex != NULL) {
         CloseHandle(consoleMutex);
     }
-    return exitCode == 0 ? 0 : 1;
+    return 0;
 }

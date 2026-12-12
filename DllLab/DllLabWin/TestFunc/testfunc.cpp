@@ -1,15 +1,8 @@
 #include <cstdio>
 #include <cstring>
-#include <climits>
 #include "testfunc.h"
 
 extern int attachCount;   /* определена в dllmain.cpp */
-
-static int checkedResult(long long value)
-{
-    if (value < INT_MIN || value > INT_MAX) return 0;
-    return static_cast<int>(value);
-}
 
 void Hello()
 {
@@ -18,17 +11,17 @@ void Hello()
 
 int Add(int a, int b)
 {
-    return checkedResult(static_cast<long long>(a) + b);
+    return a + b;
 }
 
 int Sub(int a, int b)
 {
-    return checkedResult(static_cast<long long>(a) - b);
+    return a - b;
 }
 
 int Mul(int a, int b)
 {
-    return checkedResult(static_cast<long long>(a) * b);
+    return a * b;
 }
 
 double Div(int a, int b)
@@ -44,7 +37,7 @@ double Div(int a, int b)
 unsigned long long Factorial(int n)
 {
     unsigned long long result = 1;
-    if (n < 0 || n > 20)
+    if (n < 0)
         return 0;
     for (int i = 2; i <= n; i++)
         result *= (unsigned long long)i;
@@ -53,14 +46,15 @@ unsigned long long Factorial(int n)
 
 int GCD(int a, int b)
 {
-    long long left = a, right = b;
-    while (right)
+    if (a < 0) a = -a;
+    if (b < 0) b = -b;
+    while (b)
     {
-        long long remainder = left % right;
-        left = right;
-        right = remainder;
+        int t = a % b;
+        a = b;
+        b = t;
     }
-    return checkedResult(left < 0 ? -left : left);
+    return a;
 }
 
 void ReverseString(char* str)
